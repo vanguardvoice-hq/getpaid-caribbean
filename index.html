@@ -14,6 +14,7 @@
   h1{font-size:28px}.muted{color:var(--muted);font-size:13px}
   label{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px;text-transform:uppercase;letter-spacing:.06em}
   input,textarea,select{width:100%;background:#0b172b;border:1px solid rgba(255,255,255,.12);color:var(--text);border-radius:10px;padding:12px;font-size:15px;outline:none}
+  select option{background:#0b172b;color:#e8edf5}
   input:focus,textarea:focus,select:focus{border-color:var(--gold)}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   @media(max-width:620px){.grid{grid-template-columns:1fr}}
@@ -22,18 +23,23 @@
   .btn.small{padding:8px 12px;font-size:13px}
   .btn.outline{border-color:rgba(212,175,55,.5)}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-  .invoice-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:16px}
+  .invoice-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:16px;flex-wrap:wrap}
   .logo{width:56px;height:56px;border-radius:50%;border:1px solid var(--gold);display:flex;align-items:center;justify-content:center;color:var(--gold);font-weight:800;overflow:hidden;background:#0b172b;flex:0 0 auto}
   .logo img{width:100%;height:100%;object-fit:cover}
-  .billto{font-size:14px;color:var(--muted)}
-  table{width:100%;border-collapse:collapse;margin-top:12px}
-  th,td{text-align:left;padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px}
+  .billto{font-size:14px;color:var(--muted);word-break:break-word}
+  .table-wrap{width:100%;overflow-x:auto;margin-top:12px}
+  table{width:100%;border-collapse:collapse;table-layout:fixed}
+  th,td{text-align:left;padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px;word-break:break-word;vertical-align:top}
   th{color:var(--muted);font-weight:600}
-  .total{display:flex;justify-content:flex-end;gap:20px;margin-top:14px;font-size:18px;font-weight:800;color:var(--gold)}
+  th:nth-child(1),td:nth-child(1){width:22%}
+  th:nth-child(2),td:nth-child(2){width:48%}
+  th:nth-child(3),td:nth-child(3){width:30%;text-align:right}
+  .total{display:flex;justify-content:space-between;gap:20px;margin-top:14px;font-size:18px;font-weight:800;color:var(--gold)}
   .pay-box{background:rgba(8,16,30,.75);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:14px;margin-top:12px}
   .pay-box h3{font-family:Inter,sans-serif;font-size:14px;color:var(--gold);margin:0 0 6px}
-  .pay-box p{margin:6px 0;font-size:14px;line-height:1.45}
+  .pay-box p{margin:6px 0;font-size:14px;line-height:1.45;word-break:break-word}
   .disclaimer{margin-top:18px;color:var(--muted);font-size:11px;line-height:1.5}
+  .amount-preview{margin-top:8px;padding:10px 12px;border:1px dashed rgba(212,175,55,.4);border-radius:10px;font-size:14px;color:var(--gold);font-weight:700}
   @media print{
     body{background:#fff!important;color:#000!important}
     .card{background:#fff!important;border:1px solid #000!important;box-shadow:none!important;color:#000!important}
@@ -93,7 +99,7 @@ const oecsMethods = () => [
 ];
 
 const COUNTRIES = [
-  { name:'Guyana', currency:'GYD', methods:[ mmg(), bank(), link('Card / HandyPay / PayPal link'), usdc(), cash() ] },
+  { name:'Guyana', currency:'GYD', methods:[ mmg(), bank(), link('Card / PayPal link'), usdc(), cash() ] },
   { name:'Trinidad and Tobago', currency:'TTD', methods:[ bank(), mobile('Mobile wallet (Digicel / Flow)','Digicel / Flow'), link('WiPay / card / PayPal link'), usdc(), cash() ] },
   { name:'Jamaica', currency:'JMD', methods:[ bank(), mobile('Mobile wallet (Digicel / Flow)','Digicel / Flow'), link('WiPay / SnapTap / card / PayPal link'), usdc(), cash() ] },
   { name:'Barbados', currency:'BBD', methods:[ bank(), mobile('Mobile wallet (Digicel / Flow)','Digicel / Flow'), link(), usdc(), cash() ] },
@@ -138,13 +144,36 @@ function getLast(){
   catch(e){ return {}; }
 }
 
+/* Parse item lines:
+   Serial | Item Name | Amount
+   or Item Name | Amount
+   or old format: Description | Qty | Rate
+*/
 function parseItems(raw){
   return raw.split(/\n/).map(l=>l.trim()).filter(Boolean).map(line=>{
     const p = line.split('|').map(s=>s.trim());
-    const desc = p[0] || 'Item';
-    const qty = Number((p[1]||'1').replace(/[^0-9.\-]/g,'')) || 1;
-    const rate = Number((p[2]||'0').replace(/[^0-9.\-]/g,'')) || 0;
-    return { desc, qty, rate };
+    if(p.length >= 3){
+      // Check if old format: desc | qty | rate (qty is number and rate is number)
+      const p1 = Number((p[1]||'').replace(/[^0-9.\-]/g,''));
+      const p2 = Number((p[2]||'').replace(/[^0-9.\-]/g,''));
+      if(!isNaN(p1) && !isNaN(p2) && /^[0-9.\-]+$/.test((p[1]||'').trim()) && p.length === 3 && p[0]){
+        // Could be Serial|Name|Amount OR old desc|qty|rate.
+        // If p[1] is purely numeric and small (qty), and p[2] is rate, but user now expects p[2] to be amount.
+        // We treat 3 parts as Serial | Item Name | Amount by default.
+        return { serial: p[0], name: p[1] || 'Item', amount: Number((p[2]||'0').replace(/[^0-9.\-]/g,'')) || 0 };
+      }
+      return { serial: p[0], name: p[1] || 'Item', amount: Number((p[2]||'0').replace(/[^0-9.\-]/g,'')) || 0 };
+    }
+    if(p.length === 2){
+      return { serial: '', name: p[0] || 'Item', amount: Number((p[1]||'0').replace(/[^0-9.\-]/g,'')) || 0 };
+    }
+    // If 4 parts or old format with qty/rate:
+    if(p.length >= 4){
+      const qty = Number((p[2]||'1').replace(/[^0-9.\-]/g,'')) || 1;
+      const rate = Number((p[3]||'0').replace(/[^0-9.\-]/g,'')) || 0;
+      return { serial: p[0], name: p[1] || 'Item', amount: qty * rate };
+    }
+    return { serial: '', name: p[0] || 'Item', amount: 0 };
   });
 }
 
@@ -207,6 +236,17 @@ function methodFieldsHTML(method, md={}){
   return '';
 }
 
+function updateAmountPreview(){
+  const raw = val('items');
+  const items = parseItems(raw);
+  const total = items.reduce((s,i)=>s + (Number(i.amount)||0), 0);
+  const cur = val('currency') || 'USD';
+  const el = document.getElementById('amountPreview');
+  if(el){
+    el.textContent = `Preview: ${items.length} item(s) — Total ${money(total, cur)}`;
+  }
+}
+
 function renderBuilder(prefill={}){
   const countryName = prefill.country || 'Guyana';
   const country = findCountry(countryName);
@@ -214,7 +254,13 @@ function renderBuilder(prefill={}){
   const methodValue = prefill.localMethod || (country.methods[0] && country.methods[0].value) || '';
   const method = findMethod(country, methodValue);
   const md = prefill.methodData || {};
-  const itemLines = (prefill.items||[]).map(i=>`${i.desc} | ${i.qty} | ${i.rate}`).join('\n');
+
+  const itemLines = (prefill.items||[]).map(i=>{
+    if(i.serial || i.name || i.amount !== undefined){
+      return `${i.serial || ''} | ${i.name || ''} | ${i.amount || ''}`;
+    }
+    return `${i.desc || ''} | ${i.qty || 1} | ${i.rate || 0}`;
+  }).join('\n');
 
   const countryOptions = COUNTRIES.map(c=>`<option value="${esc(c.name)}" ${c.name===countryName?'selected':''}>${esc(c.name)}</option>`).join('');
   const currencyOptions = CURRENCIES.map(c=>`<option value="${c}" ${c===currency?'selected':''}>${c}</option>`).join('');
@@ -256,16 +302,14 @@ function renderBuilder(prefill={}){
 
       <div><label>Client / Bill to</label><input id="client" value="${esc(prefill.client||'')}" placeholder="Client name"></div>
 
-      <label>Invoice items — one per line: Description | Qty | Rate</label>
-      <textarea id="items" rows="4" placeholder="Website design | 1 | 250
-Monthly maintenance | 1 | 50">${esc(itemLines)}</textarea>
+      <h3 style="margin-top:22px">Items &amp; Money Amount</h3>
+      <label>Item lines — Serial Number | Item Name | Amount</label>
+      <textarea id="items" rows="4" placeholder="VIN-001 | Toyota Premio 2018 | 300000
+SN-002 | Reservation Deposit | 100000">${esc(itemLines)}</textarea>
+      <p class="muted" style="margin-top:6px">One item per line. Format: <strong>Serial Number | Item Name | Amount</strong>. If no serial number, just type: <strong>Item Name | Amount</strong>.</p>
+      <div id="amountPreview" class="amount-preview">Preview: 0 item(s) — Total USD 0.00</div>
 
       <div><label>Logo URL (optional)</label><input id="logo" value="${esc(prefill.logo||'')}" placeholder="https://..."></div>
-
-      <div class="grid">
-        <div><label>Extra online payment link (optional)</label><input id="extraPayLink" value="${esc(prefill.extraPayLink||'')}" placeholder="HandyPay / PayPal / card link"></div>
-        <div><label>Extra link label</label><input id="extraPayLabel" value="${esc(prefill.extraPayLabel||'')}" placeholder="Pay online"></div>
-      </div>
 
       <div><label>Notes / terms</label><textarea id="notes" rows="2" placeholder="Payment due within 3 days. Send proof on WhatsApp.">${esc(prefill.notes||'')}</textarea></div>
 
@@ -279,6 +323,7 @@ Monthly maintenance | 1 | 50">${esc(itemLines)}</textarea>
   const currencySel = document.getElementById('currency');
   const localMethodSel = document.getElementById('localMethod');
   const methodFields = document.getElementById('methodFields');
+  const itemsBox = document.getElementById('items');
 
   function renderMethodFieldsFor(selectedCountryName, selectedMethodValue, existingData={}){
     const c = findCountry(selectedCountryName);
@@ -291,11 +336,16 @@ Monthly maintenance | 1 | 50">${esc(itemLines)}</textarea>
     currencySel.value = c.currency || 'USD';
     localMethodSel.innerHTML = (c.methods||[]).map(m=>`<option value="${esc(m.value)}">${esc(m.label)}</option>`).join('');
     renderMethodFieldsFor(countrySel.value, localMethodSel.value, {});
+    updateAmountPreview();
   });
 
   localMethodSel.addEventListener('change', ()=>{
     renderMethodFieldsFor(countrySel.value, localMethodSel.value, {});
   });
+
+  currencySel.addEventListener('change', updateAmountPreview);
+  itemsBox.addEventListener('input', updateAmountPreview);
+  updateAmountPreview();
 
   document.getElementById('builder').addEventListener('submit', e=>{
     e.preventDefault();
@@ -303,7 +353,7 @@ Monthly maintenance | 1 | 50">${esc(itemLines)}</textarea>
     if(!biz){ alert('Add your business name'); return; }
 
     const items = parseItems(val('items'));
-    if(!items.length){ alert('Add at least one invoice item'); return; }
+    if(!items.length){ alert('Add at least one item with an amount'); return; }
 
     const countryName = val('country');
     const country = findCountry(countryName);
@@ -350,8 +400,6 @@ Monthly maintenance | 1 | 50">${esc(itemLines)}</textarea>
       client: val('client'),
       items,
       logo: val('logo'),
-      extraPayLink: val('extraPayLink'),
-      extraPayLabel: val('extraPayLabel'),
       notes: val('notes')
     };
 
@@ -383,11 +431,11 @@ function localPaymentBlock(data){
   }
 
   if(type === 'link'){
-    const link = safeUrl(md.payLink);
+    const linkUrl = safeUrl(md.payLink);
     if(md.payLinkLabel) lines.push(`<p>${esc(md.payLinkLabel)}</p>`);
-    if(link){
+    if(linkUrl){
       lines.push(`<p>Use the secure payment link below.</p>`);
-      button = `<a class="btn gold no-print" href="${esc(link)}" target="_blank" rel="noopener">Open payment link</a>`;
+      button = `<a class="btn gold no-print" href="${esc(linkUrl)}" target="_blank" rel="noopener">Open payment link</a>`;
     }
   }
 
@@ -406,27 +454,38 @@ function localPaymentBlock(data){
 }
 
 function renderInvoice(data){
-  const items = (data.items||[]).map(i=>({...i, qty:Number(i.qty)||1, rate:Number(i.rate)||0}));
-  const total = items.reduce((s,i)=>s + i.qty * i.rate, 0);
+  const rawItems = (data.items||[]).map(i=>{
+    if(i.name !== undefined || i.serial !== undefined || i.amount !== undefined){
+      return {
+        serial: i.serial || '',
+        name: i.name || 'Item',
+        amount: Number(i.amount) || 0
+      };
+    }
+    // backward compatibility with old links
+    return {
+      serial: '',
+      name: i.desc || 'Item',
+      amount: (Number(i.qty)||1) * (Number(i.rate)||0)
+    };
+  });
+
+  const total = rawItems.reduce((s,i)=>s + i.amount, 0);
   const cur = data.currency || 'USD';
   const logo = safeUrl(data.logo);
   const waDigits = digits(data.whatsapp);
   const date = data.date || new Date().toISOString().slice(0,10);
 
-  const itemRows = items.map(i=>`
-    <tr><td>${esc(i.desc)}</td><td>${esc(i.qty)}</td><td>${esc(money(i.rate,cur))}</td><td>${esc(money(i.qty*i.rate,cur))}</td></tr>
+  const itemRows = rawItems.map(i=>`
+    <tr>
+      <td>${esc(i.serial || '—')}</td>
+      <td>${esc(i.name)}</td>
+      <td>${esc(money(i.amount,cur))}</td>
+    </tr>
   `).join('');
 
   const waBlock = waDigits ? `<p class="muted">WhatsApp: <a href="https://wa.me/${esc(waDigits)}" target="_blank" rel="noopener">${esc(data.whatsapp)}</a></p>` : '';
   const localBlock = localPaymentBlock(data);
-
-  const extraLink = safeUrl(data.extraPayLink);
-  const extraBlock = extraLink ? `
-    <div class="pay-box">
-      <h3>${esc(data.extraPayLabel || 'Pay online')}</h3>
-      <p>Use the secure payment link below.</p>
-      <a class="btn gold no-print" href="${esc(extraLink)}" target="_blank" rel="noopener">Open payment link</a>
-    </div>` : '';
 
   root.innerHTML = `
   <section class="card">
@@ -455,16 +514,18 @@ function renderInvoice(data){
 
     <div class="billto" style="margin-bottom:10px"><strong>Bill to:</strong> ${esc(data.client||'Client')}</div>
 
-    <table>
-      <thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
-      <tbody>${itemRows}</tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Serial No.</th><th>Item Name</th><th style="text-align:right">Amount</th></tr></thead>
+        <tbody>${itemRows}</tbody>
+      </table>
+    </div>
 
     <div class="total"><span>Total</span><span>${esc(money(total,cur))}</span></div>
     ${data.notes ? `<p class="muted" style="margin-top:12px">${esc(data.notes)}</p>` : ''}
 
     <h2 style="margin-top:24px">Payment instructions</h2>
-    ${localBlock}${extraBlock}
+    ${localBlock}
 
     <div class="row no-print">
       <a class="btn outline" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent('Invoice from ' + (data.biz||'') + ': ' + location.href)}">Share on WhatsApp</a>
